@@ -40,7 +40,7 @@ DD_LIMIT = 15.0        # DEX demo balansi cho'qqidan shuncha % tushsa — xarid 
 GATE_MIN = 6           # signal filtri uchun kamida shuncha hal bo'lgan (TP yoki SL) signal
 GATE_DAYS = 60
 MUTE_WR, UNMUTE_WR = 35.0, 45.0
-TICK_SEC = 1800
+TICK_SEC = 300
 
 
 # ---------------- Saqlash ----------------
@@ -92,6 +92,11 @@ def apply_saved():
             setattr(config, k, float(v))
     if p:
         log.info("Miya sozlamalari qo'llandi: %s", p)
+    try:
+        import daily
+        daily.add_gold()
+    except Exception as e:  # noqa: BLE001
+        log.warning("oltin: %s", e)
 
 
 # ---------------- 1) Treyderlardan o'rganish ----------------
@@ -348,7 +353,8 @@ def dex_block() -> str | None:
         _jset("brain_pause", {"why": why, "ts": time.time(), "notified": False})
         _log_add("himoya: DEX xaridlar to'xtatildi — " + why)
         return why
-    return None
+    import daily
+    return daily.stop_reason("dex")
 
 
 def resume() -> str:
@@ -389,6 +395,15 @@ def status_text() -> str:
     parts.append(f"🛡 Himoya: DEX demo {eq:.2f}$ (cho'qqi {peak:.2f}$, -{dd:.1f}%, chegara {DD_LIMIT:g}%) — "
                  + (f"TO'XTATILGAN: {pz.get('why')}" if pz else "ishlayapti"))
     parts.append("🧊 Zarar bergan DEX tanga 7 kun qayta olinmaydi")
+    try:
+        import daily
+        parts.append(f"💵 Risk: {daily.RISK_USDT:g}$ / savdo · foyda kamida 1:{daily.MIN_RR:g} · kunlik stop: "
+                     f"{daily.MAX_LOSSES} ta zarar (bugun kripto {daily.losses_today('crypto')}, "
+                     f"DEX {daily.losses_today('dex')})")
+        gold = next((s for s in daily.GOLD_SYMBOLS if s in config.CRYPTO_SYMBOLS), None)
+        parts.append(f"🥇 Oltin signallari: {gold or 'birjada topilmadi'}")
+    except Exception as e:  # noqa: BLE001
+        log.info("status daily: %s", e)
     logs = _jget("brain_log", [])
     if logs:
         parts += ["", "📝 So'nggi ishlar:"] + logs[-6:]
@@ -437,6 +452,11 @@ async def loop(broadcast):
                                 "Qayta yoqish: /miya davom")
         except Exception as e:  # noqa: BLE001
             log.error("brain guard: %s", e)
+        try:
+            import daily
+            await daily.maybe_send(broadcast)
+        except Exception as e:  # noqa: BLE001
+            log.error("kechki hisobot: %s", e)
         if ai.enabled():
             try:
                 now = time.time()
