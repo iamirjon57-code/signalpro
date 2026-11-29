@@ -8,6 +8,7 @@ import logging
 import config
 import data
 import ai
+import daily
 import econ
 import market
 import signals
@@ -83,7 +84,7 @@ async def scan_once(force_notify: bool = False, full: bool = False) -> list[sign
                 continue
         try:   # Miya filtri: jonli natijasi yomon signallar yuborilmaydi (lekin saqlanib, baholanadi)
             import brain
-            muted = brain.muted_reason(sig)
+            muted = brain.muted_reason(sig) or daily.rr_reason(sig)
             if muted and sig.action == "SELL" and sig.symbol in trader.positions():
                 muted = None   # ochiq pozitsiyadan chiqish signali — yashirilmaydi
         except Exception as e:  # noqa: BLE001
@@ -98,7 +99,8 @@ async def scan_once(force_notify: bool = False, full: bool = False) -> list[sign
         msg = sig.text()
         block = None
         if config.AUTO_TRADE and sig.kind == "crypto" and sig.action == "BUY":
-            block = (await asyncio.to_thread(econ.pause_reason)
+            block = (await asyncio.to_thread(daily.stop_reason, "crypto")
+                     or await asyncio.to_thread(econ.pause_reason)
                      or await asyncio.to_thread(market.buy_block_reason, sig.symbol))
             if block:
                 msg += f"\n\n⏸ Avto-savdo o'tkazilmadi: {block}"
