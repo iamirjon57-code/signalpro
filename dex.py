@@ -618,6 +618,7 @@ def stats() -> dict:
 # ---------------- Qog'oz avto-savdo ----------------
 
 SLIPPAGE = 0.01   # har ikki tomonda 1% — DEX'dagi haqiqiy narx farqiga yaqin
+LOSS_COOLDOWN_H = 168   # zarar bergan tanga 7 kun qayta olinmaydi
 
 
 def _momentum_ok(t: dict) -> bool:
@@ -630,6 +631,17 @@ def _can_buy(t: dict) -> bool:
         return False
     if _seen_recently(t["address"], "trade", 24):
         return False
+    # Zarar bilan yopilgan tangani LOSS_COOLDOWN_H soat qayta sotib olmaymiz
+    since = datetime.fromtimestamp(time.time() - LOSS_COOLDOWN_H * 3600, timezone.utc).isoformat()
+    if _db().execute("SELECT 1 FROM dex_trades WHERE address=? AND side='sell' AND pnl < 0 "
+                     "AND created_at >= ? LIMIT 1", (t["address"], since)).fetchone():
+        return False
+    try:   # Miya himoyasi: demo balans cho'qqidan ko'p tushgan bo'lsa — xarid yo'q
+        import brain
+        if brain.dex_block():
+            return False
+    except Exception as e:  # noqa: BLE001
+        log.warning("Miya himoyasi: %s", e)
     today = datetime.now(timezone.utc).date().isoformat()
     if realized_pnl(today) <= -abs(config.DEX_DAILY_LOSS_LIMIT):
         return False
