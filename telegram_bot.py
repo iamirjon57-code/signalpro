@@ -200,6 +200,8 @@ async def on_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     elif d.startswith("stats:"):
         text = await asyncio.to_thread(perf.summary_text, int(d[6:]))
         await _say(q.message, text, _stats_kb(), edit=True)
+    elif d.startswith("miya:"):
+        await _miya_do(q.message, update, d[5:])
     elif d == "bt":
         kb = InlineKeyboardMarkup([[InlineKeyboardButton("🔄 Qayta sinash", callback_data="bt:run")]]) if _admin(update) else None
         await _say(q.message, strategies.report_text(), kb)
@@ -908,18 +910,38 @@ async def on_text(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         await update.message.reply_text("Pastdagi tugmalardan birini tanlang 👇", reply_markup=MENU)
 
 
+def _miya_kb(update: Update):
+    import brain
+    if not _admin(update):
+        return None
+    rows = [[InlineKeyboardButton("🔄 Hozir o'rgansin", callback_data="miya:run")]]
+    if brain.paused():
+        rows.append([InlineKeyboardButton("▶️ DEX xaridni qayta yoqish", callback_data="miya:resume")])
+    return InlineKeyboardMarkup(rows)
+
+
 async def cmd_miya(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
-    """Miya: o'rganilgan qoidalar va sozlamalar. /miya yangila — hozir o'rgansin (admin)."""
+    """Miya: o'rganilgan qoidalar, tajribalar, signal filtri, himoya. /miya yangila | /miya davom."""
     import brain
     args = getattr(ctx, "args", None) or []
-    if args and args[0].lower().startswith("yangi"):
-        if not await _only_admin(update):
-            return
-        m = await update.message.reply_text("⏳ Miya o'rganyapti (1-2 daqiqa)...")
-        text = await asyncio.to_thread(brain.run_now)
-        await m.edit_text(text[:3900])
+    sub = args[0].lower() if args else ""
+    if sub.startswith(("yangi", "davom")):
+        await _miya_do(update.effective_message, update, "run" if sub.startswith("yangi") else "resume")
         return
-    await update.message.reply_text(brain.status_text(), disable_web_page_preview=True)
+    await update.message.reply_text(brain.status_text(), reply_markup=_miya_kb(update),
+                                    disable_web_page_preview=True)
+
+
+async def _miya_do(msg, update: Update, action: str):
+    import brain
+    if not await _only_admin(update):
+        return
+    if action == "resume":
+        await msg.reply_text(brain.resume())
+        return
+    m = await msg.reply_text("⏳ Miya o'rganyapti (1-3 daqiqa)...")
+    text = await asyncio.to_thread(brain.run_now)
+    await m.edit_text(text[:3900])
 
 
 def build_app() -> Application:
