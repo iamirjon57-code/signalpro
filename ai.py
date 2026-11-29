@@ -56,8 +56,19 @@ def status() -> str:
     return s
 
 
+def _lessons() -> str:
+    """Miya o'rgangan treyder qoidalari (bo'lsa) — AI javoblariga qo'shiladi."""
+    try:
+        import research
+        t = research.kv_get("brain_lessons")
+        return ("\n\nO'rganilgan treyder qoidalari (hisobga ol):\n" + t[:1500]) if t else ""
+    except Exception:  # noqa: BLE001
+        return ""
+
+
 def _call(prompt: str, max_tokens: int = 700, system: str = SYSTEM, search: bool = False) -> str:
     """Asosiy AI: Claude; u yo'q bo'lsa — Gemini."""
+    system = system + _lessons()
     if not claude_enabled():
         if gemini_enabled():
             return gemini(prompt, max_tokens, system, search=search)
