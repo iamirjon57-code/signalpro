@@ -86,11 +86,12 @@ B_STATS, B_CAL = "📈 Statistika", "📅 Iqtisodiy taqvim"
 B_WHALE, B_ALERT = "🐋 Kitlar va futures", "🔔 Narx ogohlantirish"
 B_PORT = "🗂 Portfel"
 B_BRAIN = "🧠 Miya"
+B_TODAY = "📋 Bugun"
 
 MENU = ReplyKeyboardMarkup(
     [[B_SIGNAL, B_SCAN], [B_TOP, B_STATS], [B_NEWS, B_CAL], [B_GLOBAL, B_IDEAS],
      [B_DEX, B_MARKET], [B_WHALE, B_ALERT], [B_PORT, B_AI], [B_POS, B_TRADES],
-     [B_BAL, B_MODE], [B_INV, B_HELP], [B_BRAIN]],
+     [B_BAL, B_MODE], [B_INV, B_HELP], [B_BRAIN, B_TODAY]],
     resize_keyboard=True,
 )
 
@@ -883,7 +884,7 @@ async def on_text(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         B_POS: cmd_positions, B_TRADES: cmd_trades, B_BAL: cmd_balance, B_MODE: cmd_mode,
         B_INV: cmd_investors, B_HELP: cmd_help, B_DEX: cmd_dex, B_MARKET: cmd_market, B_AI: cmd_ai,
         B_GLOBAL: cmd_global, B_IDEAS: cmd_ideas, B_STATS: cmd_stats, B_CAL: cmd_calendar,
-        B_WHALE: cmd_whales, B_ALERT: cmd_alert, B_PORT: cmd_port, B_BRAIN: cmd_miya,
+        B_WHALE: cmd_whales, B_ALERT: cmd_alert, B_PORT: cmd_port, B_BRAIN: cmd_miya, B_TODAY: cmd_bugun,
     }
     fn = routes.get(text)
     ud = getattr(ctx, "user_data", None) or {}
@@ -908,6 +909,14 @@ async def on_text(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         await _ai_ask(update, text)   # oddiy savol — AI javob beradi
     else:
         await update.message.reply_text("Pastdagi tugmalardan birini tanlang 👇", reply_markup=MENU)
+
+
+async def cmd_bugun(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    """Bugungi signallar: ✅/❌, 10$ risk bilan hisob, DEX va kunlik stop."""
+    import daily
+    m = await update.message.reply_text("⏳ Bugungi signallar tekshirilmoqda...")
+    text = await asyncio.to_thread(daily.board_text)
+    await m.edit_text(text[:3900], disable_web_page_preview=True)
 
 
 def _miya_kb(update: Update):
@@ -955,7 +964,7 @@ def build_app() -> Application:
         "global": cmd_global, "ideas": cmd_ideas, "report": cmd_report,
         "stats": cmd_stats, "calendar": cmd_calendar, "whales": cmd_whales, "alert": cmd_alert,
         "alerts": cmd_alert, "port": cmd_port, "portfolio": cmd_port, "google": cmd_google,
-        "backtest": cmd_backtest, "miya": cmd_miya,
+        "backtest": cmd_backtest, "miya": cmd_miya, "bugun": cmd_bugun,
     }
     for name, fn in handlers.items():
         app.add_handler(CommandHandler(name, fn))
@@ -1008,6 +1017,7 @@ def build_app() -> Application:
             BotCommand("calendar", "Iqtisodiy taqvim"),
             BotCommand("whales", "Kitlar va futures"),
             BotCommand("miya", "Miya: o'rganuvchi miya"),
+            BotCommand("bugun", "Bugungi signallar hisoboti"),
             BotCommand("alert", "Narx ogohlantirishi"),
             BotCommand("port", "Investitsiya portfeli"),
             BotCommand("google", "Google qidiruvi bilan savol (Gemini)"),
