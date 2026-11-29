@@ -81,6 +81,19 @@ async def scan_once(force_notify: bool = False, full: bool = False) -> list[sign
                 age_h = 1e9
             if age_h < config.SIGNAL_COOLDOWN_H:
                 continue
+        try:   # Miya filtri: jonli natijasi yomon signallar yuborilmaydi (lekin saqlanib, baholanadi)
+            import brain
+            muted = brain.muted_reason(sig)
+            if muted and sig.action == "SELL" and sig.symbol in trader.positions():
+                muted = None   # ochiq pozitsiyadan chiqish signali — yashirilmaydi
+        except Exception as e:  # noqa: BLE001
+            log.warning("Miya filtri: %s", e)
+            muted = None
+        if muted:
+            sig.reasons.append(f"🔇 Miya yubormadi: {muted}")
+            store.save_signal(sig)
+            log.info("Miya: %s %s yuborilmadi — %s", sig.action, sig.symbol, muted)
+            continue
         store.save_signal(sig)
         msg = sig.text()
         block = None
