@@ -66,29 +66,42 @@ def _lessons() -> str:
         return ""
 
 
+last_search_ok = None   # oxirgi qidiruvli so'rovda internet qidiruvi haqiqatan ishladimi
+
+
 def _call(prompt: str, max_tokens: int = 700, system: str = SYSTEM, search: bool = False) -> str:
-    """Asosiy AI: Claude; u yo'q bo'lsa — Gemini."""
+    """Asosiy AI: Claude; u yo'q bo'lsa — Gemini. search=True — internet qidiruvi bilan."""
+    global last_search_ok
     system = system + _lessons()
     if not claude_enabled():
         if gemini_enabled():
-            return gemini(prompt, max_tokens, system, search=search)
+            out = gemini(prompt, max_tokens, system, search=search)
+            if search:
+                last_search_ok = True
+            return out
         raise RuntimeError("AI ulanmagan: Railway Variables'ga ANTHROPIC_API_KEY yoki GEMINI_API_KEY qo'shing")
-    return _claude(prompt, max_tokens, system)
+    return _claude(prompt, max_tokens, system, search=search)
 
 
-def _claude(prompt: str, max_tokens: int = 700, system: str = SYSTEM) -> str:
-    global _last_error
+def _claude(prompt: str, max_tokens: int = 700, system: str = SYSTEM, search: bool = False) -> str:
+    """Claude API. search=True — Anthropic web qidiruvi (jonli internet), ishlamasa qidiruvsiz."""
+    global _last_error, last_search_ok
     headers = {"x-api-key": config.ANTHROPIC_API_KEY, "anthropic-version": "2023-06-01",
                "content-type": "application/json"}
     model = config.AI_MODEL
-    for attempt in range(3):
-        body = {"model": model, "max_tokens": max_tokens, "system": system,
-                "messages": [{"role": "user", "content": prompt}]}
+    msgs: list = [{"role": "user", "content": prompt}]
+    texts: list[str] = []
+    used_search, attempt, turns = False, 0, 0
+    while attempt < 3:
+        body = {"model": model, "max_tokens": max_tokens, "system": system, "messages": msgs}
+        if search:
+            body["tools"] = [{"type": "web_search_20250305", "name": "web_search", "max_uses": 5}]
         try:
-            r = requests.post(API_URL, headers=headers, json=body, timeout=60)
+            r = requests.post(API_URL, headers=headers, json=body, timeout=120 if search else 60)
         except requests.RequestException as e:
             _last_error = str(e)
-            if attempt < 2:
+            attempt += 1
+            if attempt < 3:
                 time.sleep(2)
                 continue
             raise RuntimeError(f"AI bilan aloqa yo'q: {e}") from e
@@ -100,18 +113,33 @@ def _claude(prompt: str, max_tokens: int = 700, system: str = SYSTEM) -> str:
             _usage["out"] += int(u.get("output_tokens") or 0)
             _last_error = ""
             config.AI_MODEL = model   # zaxira model ishlagan bo'lsa — keyingi safar shuni ishlatamiz
-            return "".join(b.get("text", "") for b in j.get("content") or [] if b.get("type") == "text").strip()
+            content = j.get("content") or []
+            used_search = used_search or any(b.get("type") == "web_search_tool_result" for b in content)
+            texts.append("".join(b.get("text", "") for b in content if b.get("type") == "text"))
+            if j.get("stop_reason") == "pause_turn" and turns < 4:   # uzoq qidiruv — davom ettiramiz
+                turns += 1
+                msgs = msgs + [{"role": "assistant", "content": content}]
+                continue
+            if search:
+                last_search_ok = used_search
+            return "".join(texts).strip()
         try:
             err = (r.json().get("error") or {}).get("message", r.text[:200])
         except ValueError:
             err = r.text[:200]
         _last_error = f"{r.status_code}: {err}"
+        attempt += 1
         if r.status_code == 404 and model != FALLBACK_MODEL:
             log.warning("AI modeli topilmadi (%s) — %s bilan urinib ko'ramiz", model, FALLBACK_MODEL)
             model = FALLBACK_MODEL
             continue
-        if r.status_code in (429, 500, 502, 503, 529) and attempt < 2:
-            time.sleep(3 * (attempt + 1))
+        if search and r.status_code == 400 and ("web_search" in err or "tool" in err.lower()):
+            log.warning("Claude web qidiruvi ishlamadi (%s) — qidiruvsiz davom etamiz", err[:150])
+            search, last_search_ok = False, False
+            msgs, texts = [{"role": "user", "content": prompt}], []
+            continue
+        if r.status_code in (429, 500, 502, 503, 529) and attempt < 3:
+            time.sleep(3 * attempt)
             continue
         if r.status_code == 401:
             raise RuntimeError("AI kaliti noto'g'ri (401). ANTHROPIC_API_KEY ni tekshiring")
