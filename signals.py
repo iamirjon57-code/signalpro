@@ -40,6 +40,13 @@ class Signal:
         ]
         if self.action != "HOLD":
             lines.append(f"🎯 TP: `{self.take_profit:g}`   🛑 SL: `{self.stop_loss:g}`")
+            try:
+                import daily
+                rt = daily.risk_text(self.price, self.take_profit, self.stop_loss)
+                if rt:
+                    lines.append(rt)
+            except Exception:  # noqa: BLE001
+                pass
         lines.append("Sabablar:\n" + "\n".join(f"• {r}" for r in self.reasons))
         return "\n".join(lines)
 
