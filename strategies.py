@@ -37,7 +37,23 @@ NAMES = {
     "breakout": "20 soatlik cho'qqini hajm bilan yorib o'tish",
     "dip": "Ko'tarilish trendida chuqur tushishni sotib olish",
 }
-EXITS = {"fixed": "TP/SL foizda", "atr15": "SL 1.5×ATR · TP 2.5×ATR", "atr2": "SL 2×ATR · TP 3×ATR"}
+EXITS = {"fixed": "TP/SL foizda", "atr15": "SL 1.5×ATR · TP 2.5×ATR", "atr2": "SL 2×ATR · TP 3×ATR",
+         "r2": "SL 1.5×ATR · TP 3×ATR (1:2)", "r25": "SL 1.2×ATR · TP 3×ATR (1:2.5)",
+         "r3": "SL 1×ATR · TP 3×ATR (1:3)"}
+_ATR = {"atr15": (2.5, 1.5), "atr2": (3.0, 2.0), "r2": (3.0, 1.5), "r25": (3.0, 1.2), "r3": (3.0, 1.0)}
+MIN_RR = config._f("MIN_RR", 2.0)   # foyda kamida zarardan shuncha baravar katta bo'lgan stoplargina sinaladi
+BT_VERSION = 2
+
+
+def exit_rr(name: str) -> float:
+    if name in _ATR:
+        tp, sl = _ATR[name]
+        return tp / sl
+    return config.TAKE_PROFIT_PCT / config.STOP_LOSS_PCT if config.STOP_LOSS_PCT else 0.0
+
+
+def allowed_exits() -> list[str]:
+    return [e for e in ("fixed", "r2", "r25", "r3") if exit_rr(e) >= MIN_RR - 1e-9]
 
 
 # ---------------- Ma'lumot ----------------
@@ -149,10 +165,9 @@ def levels(price: float, atr: float, side: int, exit_name: str) -> tuple[float, 
     """(tp, sl) narxlari."""
     if exit_name == "fixed" or not atr or np.isnan(atr):
         tp_d, sl_d = price * config.TAKE_PROFIT_PCT / 100, price * config.STOP_LOSS_PCT / 100
-    elif exit_name == "atr15":
-        tp_d, sl_d = 2.5 * atr, 1.5 * atr
     else:
-        tp_d, sl_d = 3.0 * atr, 2.0 * atr
+        tm, sm = _ATR.get(exit_name, _ATR["r2"])
+        tp_d, sl_d = tm * atr, sm * atr
     return (price + side * tp_d, price - side * sl_d)
 
 
@@ -203,7 +218,7 @@ def evaluate_symbol(df: pd.DataFrame) -> list[dict]:
     rows = []
     for name in NAMES:
         sig = raw_signals(df, name)
-        for ex in EXITS:
+        for ex in allowed_exits():
             tr = simulate(df, sig, ex)
             is_ = _agg([t for t in tr if t["i"] < split])
             oos = _agg([t for t in tr if t["i"] >= split])
@@ -217,7 +232,7 @@ def evaluate_symbol(df: pd.DataFrame) -> list[dict]:
 
 
 def run_all() -> dict:
-    out = {"ts": datetime.now(timezone.utc).isoformat(), "symbols": {}}
+    out = {"ts": datetime.now(timezone.utc).isoformat(), "symbols": {}, "v": BT_VERSION}
     for sym in config.CRYPTO_SYMBOLS:
         try:
             df = prepare(sym)
@@ -261,7 +276,10 @@ def choice(symbol: str) -> dict | None:
     if not res:
         return None
     s = (res.get("symbols") or {}).get(symbol) or {}
-    return s.get("best")
+    b = s.get("best")
+    if b and b.get("exit") not in allowed_exits():
+        return None   # eski test: foyda/zarar nisbati past stop — qayta sinalguncha savdo yo'q
+    return b
 
 
 def _fmt(a: dict) -> str:
@@ -276,7 +294,8 @@ def report_text() -> str:
         return "🧪 Strategiya testi hali o'tkazilmagan — bir necha daqiqadan keyin qayta urinib ko'ring."
     lines = ["*🧪 Strategiya testi (tarixiy ma'lumotda)*",
              f"Oxirgi yangilanish: {res['ts'][:16].replace('T', ' ')} UTC",
-             "Har bir tanga uchun 5 strategiya × 3 xil stop sinaldi. Tarixning 65% ida topilib, "
+             f"Har bir tanga uchun 5 strategiya × {len(allowed_exits())} xil stop sinaldi (foyda kamida "
+             f"zarardan {MIN_RR:g} baravar katta). Tarixning 65% ida topilib, "
              "qolgan 35% ida ham foyda bergan variantgina tanlanadi.", ""]
     for sym, s in res["symbols"].items():
         if s.get("error"):
@@ -285,7 +304,7 @@ def report_text() -> str:
         b = s.get("best")
         lines.append(f"*{sym}* ({s['bars']} soat)")
         if b:
-            lines.append(f"✅ {NAMES[b['strategy']]} · {EXITS[b['exit']]}")
+            lines.append(f"✅ {NAMES[b['strategy']]} · {EXITS.get(b['exit'], b['exit'])}")
             lines.append(f"   tekshiruv qismi: {_fmt(b['oos'])}")
             lines.append(f"   butun tarix: {_fmt(b['all'])}")
         else:
@@ -309,7 +328,9 @@ async def loop():
                 age_h = (time.time() - datetime.fromisoformat(res["ts"]).timestamp()) / 3600
             except ValueError:
                 pass
-        if age_h >= config.BT_REFRESH_H:
+        stale = bool(res) and (res.get("v") != BT_VERSION
+                               or any(s not in (res.get("symbols") or {}) for s in config.CRYPTO_SYMBOLS))
+        if age_h >= config.BT_REFRESH_H or stale:
             try:
                 await asyncio.to_thread(run_all)
                 log.info("Strategiya testi yangilandi")
